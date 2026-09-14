@@ -82,3 +82,123 @@ def test_declaration_assignment_is_split_before_alignment() -> None:
     assert "unsigned char\t*data;" in fixed
     assert "data = (unsigned char *)0;" in fixed
     assert "data = 0;" in fixed
+
+
+def test_array_initializer_not_split() -> None:
+    source = (
+        "void test(void)\n"
+        "{\n"
+        '    char src[] = "hello";\n'
+        "}"
+    )
+    fixed = apply(source, "DECL_ASSIGN_LINE")
+    assert 'char src[] = "hello";' in fixed
+    assert "char src;" not in fixed
+
+
+def test_array_explicit_size_not_split() -> None:
+    source = (
+        "void test(void)\n"
+        "{\n"
+        '    char src[6] = "hello";\n'
+        "}"
+    )
+    fixed = apply(source, "DECL_ASSIGN_LINE")
+    assert 'char src[6] = "hello";' in fixed
+
+
+def test_array_pointer_not_split() -> None:
+    source = (
+        "void test(void)\n"
+        "{\n"
+        '    char *src[] = {"hello", "world"};\n'
+        "}"
+    )
+    fixed = apply(source, "DECL_ASSIGN_LINE")
+    assert 'char *src[] = {"hello", "world"};' in fixed
+
+
+def test_regular_assignment_still_split() -> None:
+    source = (
+        "void test(void)\n"
+        "{\n"
+        "    int x = 5;\n"
+        "}"
+    )
+    fixed = apply(source, "DECL_ASSIGN_LINE")
+    assert "int" in fixed and "x;" in fixed
+    assert "x = 5;" in fixed
+    assert "int x = 5;" not in fixed
+
+
+def test_pointer_assignment_still_split() -> None:
+    source = (
+        "void test(void)\n"
+        "{\n"
+        '    char *src = "hello";\n'
+        "}"
+    )
+    fixed = apply(source, "DECL_ASSIGN_LINE")
+    assert "char" in fixed and "*src;" in fixed
+    assert 'src = "hello";' in fixed
+    assert 'char *src = "hello";' not in fixed
+
+
+def test_leading_whitespace_preserved() -> None:
+    source = (
+        "void test(void)\n"
+        "{\n"
+        "    int  x;\n"
+        "}"
+    )
+    fixed = apply(source, "CONSECUTIVE_SPC")
+    assert "    int x;" in fixed
+    assert "     x" not in fixed
+
+
+def test_consecutive_spaces_collapsed() -> None:
+    source = (
+        "void test(void)\n"
+        "{\n"
+        "    int  x  =  5;\n"
+        "}"
+    )
+    fixed = apply(source, "CONSECUTIVE_SPC")
+    assert "int x = 5;" in fixed
+
+
+def test_string_literal_not_modified() -> None:
+    source = (
+        "void test(void)\n"
+        "{\n"
+        '    char s[] = "hello   world";\n'
+        "}"
+    )
+    fixed = apply(source, "CONSECUTIVE_SPC")
+    assert '"hello   world"' in fixed
+
+
+def test_comment_not_modified() -> None:
+    source = (
+        "void test(void)\n"
+        "{\n"
+        "    int x;// hello   world\n"
+        "}"
+    )
+    fixed = apply(source, "CONSECUTIVE_SPC")
+    assert "// hello   world" in fixed
+
+
+def test_long_line_reduced_safely() -> None:
+    source = (
+        "void test(void)\n"
+        "{\n"
+        "    int  x  =  5  +  10  +  15  +  20;\n"
+        "}"
+    )
+    fixed = apply(source, "CONSECUTIVE_SPC")
+    for line in fixed.split("\n"):
+        if "x" in line and "=" in line:
+            stripped = line.lstrip()
+            assert "  " not in stripped
+            break

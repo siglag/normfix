@@ -4,6 +4,69 @@ from normfix.core.models import Edit
 from normfix.rules.base import FixContext, Fixer
 from normfix.rules.formatting.helpers import line_ranges
 
+MAX_LINE_LENGTH = 80
+
+
+def _visual_width(text: str) -> int:
+    column = 0
+    for char in text:
+        if char == "\t":
+            column += 8 - (column % 8)
+        else:
+            column += 1
+    return column
+
+
+def _extract_leading_whitespace(line: str) -> tuple[str, str]:
+    for i, char in enumerate(line):
+        if char not in " \t":
+            return line[:i], line[i:]
+    return line, ""
+
+
+def _collapse_spaces_in_content(content: str) -> str:
+    out: list[str] = []
+    quote = None
+    escaped = False
+    index = 0
+    while index < len(content):
+        char = content[index]
+        nxt = content[index + 1] if index + 1 < len(content) else ""
+        if quote:
+            out.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in "'\"":
+            quote = char
+            out.append(char)
+            index += 1
+            continue
+        if char == "/" and nxt == "/":
+            out.append(content[index:])
+            break
+        if char == " " and index + 1 < len(content):
+            out.append(" ")
+            index += 1
+            while index < len(content) and content[index] == " ":
+                index += 1
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def _collapse_safe_redundancies(content: str) -> str:
+    result = re.sub(r"\s+", " ", content)
+    result = re.sub(r"\s*([(),;:])\s*", r"\1", result)
+    result = re.sub(r"\s+", " ", result)
+    return result
+
 
 class ConsecutiveSpacesFixer(Fixer):
     id = "consecutive-spaces"
@@ -24,40 +87,18 @@ class ConsecutiveSpacesFixer(Fixer):
 
     @staticmethod
     def _normalize(line: str) -> str:
-        out: list[str] = []
-        quote = None
-        escaped = False
-        index = 0
-        while index < len(line):
-            char = line[index]
-            nxt = line[index + 1] if index + 1 < len(line) else ""
-            if quote:
-                out.append(char)
-                if escaped:
-                    escaped = False
-                elif char == "\\":
-                    escaped = True
-                elif char == quote:
-                    quote = None
-                index += 1
-                continue
-            if char in "'\"":
-                quote = char
-                out.append(char)
-                index += 1
-                continue
-            if char == "/" and nxt == "/":
-                out.append(line[index:])
-                break
-            if char == " " and index + 1 < len(line):
-                out.append(" ")
-                index += 1
-                while index < len(line) and line[index] == " ":
-                    index += 1
-                continue
-            out.append(char)
-            index += 1
-        return "".join(out)
+        leading, rest = _extract_leading_whitespace(line)
+        if not rest:
+            return line
+        collapsed = _collapse_spaces_in_content(rest)
+        if _visual_width(leading + collapsed) <= MAX_LINE_LENGTH:
+            return leading + collapsed
+        reduced = _collapse_safe_redundancies(rest)
+        if reduced != collapsed:
+            candidate = leading + _collapse_spaces_in_content(reduced)
+            if _visual_width(candidate) <= MAX_LINE_LENGTH:
+                return candidate
+        return leading + collapsed
 
 
 class FunctionSpacingFixer(Fixer):
@@ -111,8 +152,19 @@ class SpaceReplaceTabFixer(Fixer):
 
     def plan(self, context: FixContext) -> list[Edit]:
         edits = []
+        paren_depth = 0
         for _, start, line in line_ranges(context.source.content):
             if not line or line.lstrip().startswith("#"):
+                continue
+            stripped = line.lstrip(" \t")
+            paren_delta = stripped.count("(") - stripped.count(")")
+            if paren_depth > 0:
+                paren_depth += paren_delta
+                if paren_depth <= 0:
+                    paren_depth = 0
+                continue
+            if paren_delta > 0:
+                paren_depth = paren_delta
                 continue
             leading = len(line) - len(line.lstrip(" \t"))
             if not leading:

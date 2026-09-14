@@ -58,6 +58,18 @@ class DeclarationAssignmentFixer(Fixer):
         return edits
 
     @staticmethod
+    def _is_array_declarator(declarator: str) -> bool:
+        depth = 0
+        for char in declarator:
+            if char == "[" and depth == 0:
+                return True
+            if char in "([{":
+                depth += 1
+            elif char in ")]}":
+                depth -= 1
+        return False
+
+    @staticmethod
     def _leading_declarations_with_assignments(
         lines: list[tuple[int, int, str]],
         span: FunctionSpan,
@@ -67,6 +79,10 @@ class DeclarationAssignmentFixer(Fixer):
         Returns (pure_declarations, assignments) where pure_declarations
         are declarations without initializers and assignments are
         declarations with initializers that need to be split.
+
+        Array initializers (e.g. ``char src[] = "hello"``) cannot be
+        detached into a separate assignment in C, so the block is left
+        untouched when one is encountered.
         """
         pure_decls = []
         assignments = []
@@ -77,6 +93,8 @@ class DeclarationAssignmentFixer(Fixer):
             declaration = parse_declaration(line, index, start)
             if declaration:
                 if "=" in declaration.declarator:
+                    if DeclarationAssignmentFixer._is_array_declarator(declaration.declarator):
+                        break
                     assignments.append(declaration)
                 else:
                     pure_decls.append(declaration)

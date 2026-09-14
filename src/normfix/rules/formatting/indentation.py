@@ -58,20 +58,22 @@ class IndentationFixer(Fixer):
 
             paren_delta = masked.count("(") - masked.count(")")
 
-            closing = masked.lstrip().startswith("}")
-            wanted_depth = max(0, depth - int(closing))
-
             if paren_depth > 0:
-                wanted_depth += 1
                 paren_depth += paren_delta
                 if paren_depth <= 0:
                     paren_depth = 0
                     if braceless_ctrl:
                         braceless_body = True
                         braceless_ctrl = False
-            elif _CTRL_FLOW.match(stripped) and paren_delta > 0:
+                continue
+            elif paren_delta > 0:
                 paren_depth = paren_delta
-                braceless_ctrl = True
+                if _CTRL_FLOW.match(stripped):
+                    braceless_ctrl = True
+                continue
+
+            closing = masked.lstrip().startswith("}")
+            wanted_depth = max(0, depth - int(closing))
 
             replacement = "\t" * wanted_depth + stripped
             if replacement != line:
